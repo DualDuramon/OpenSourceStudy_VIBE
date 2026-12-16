@@ -47,6 +47,7 @@ Shader "Custom/MToon (URP)"
         _OutlineWidth ("Outline Width (cm, world)", Range(0, 2)) = 0.15
         _OutlineColor ("Outline Color", Color) = (0.15, 0.1, 0.12, 1)
         _OutlineLightingMix ("Outline Lighting Mix", Range(0, 1)) = 1
+        _OutlineZOffset ("Outline Z Offset (cm, view)", Range(0, 5)) = 1
 
         [Header(Rendering)]
         [Toggle(_ALPHATEST_ON)] _AlphaClip ("Alpha Cutout", Float) = 0
@@ -89,6 +90,7 @@ Shader "Custom/MToon (URP)"
             half _OutlineWidth;
             half4 _OutlineColor;
             half _OutlineLightingMix;
+            half _OutlineZOffset;
             half _Cutoff;
         CBUFFER_END
 
@@ -354,9 +356,24 @@ Shader "Custom/MToon (URP)"
 
                 float3 positionWS = TransformObjectToWorld(input.positionOS.xyz);
                 float3 normalWS = TransformObjectToWorldNormal(input.normalOS);
-                positionWS += normalWS * (_OutlineWidth * 0.01);
+                float3 positionVS = TransformWorldToView(positionWS);
+                float3 normalVS = TransformWorldToViewDir(normalWS, true);
 
-                o.positionCS = TransformWorldToHClip(positionWS);
+                // Expand only in the view plane (XY). Expanding along the full
+                // normal moves the hull TOWARD the camera wherever a normal faces
+                // the viewer on a back-facing surface (twisted hair tips, folds),
+                // which makes the outline cover the surface itself.
+                positionVS.xy += normalVS.xy * (_OutlineWidth * 0.01);
+
+                // Push the hull away from the camera IN DEPTH ONLY so it does not
+                // poke through nearby layers (hair, clothing). Moving the vertex
+                // itself back would also shrink it toward the screen center under
+                // perspective and let it slide out from behind thin strands, so
+                // we keep the screen position and only take the pushed depth.
+                float4 positionCS = TransformWViewToHClip(positionVS);
+                float4 pushedCS = TransformWViewToHClip(positionVS - float3(0, 0, _OutlineZOffset * 0.01));
+                positionCS.z = pushedCS.z / pushedCS.w * positionCS.w;
+                o.positionCS = positionCS;
                 // Collapse the hull when width is 0 so nothing is drawn
                 if (_OutlineWidth <= 0) o.positionCS = float4(0, 0, 0, -1);
                 o.uv = TRANSFORM_TEX(input.uv, _BaseMap);
